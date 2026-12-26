@@ -5,6 +5,7 @@ import 'screens/authenticated_home_screen.dart';
 import 'screens/login_screen.dart';
 import 'services/gatekeeper_api_client.dart';
 import 'state/auth_session_controller.dart';
+import 'theme/app_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -28,12 +29,11 @@ class CampusGenAiUsersApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'CampusGenAI Portal',
+      title: 'CampusGenAI',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF1565C0)),
-      ),
+      themeMode: ThemeMode.system,
+      theme: AppTheme.light(),
+      darkTheme: AppTheme.dark(),
       home: ListenableBuilder(
         listenable: controller,
         builder: (context, _) {
