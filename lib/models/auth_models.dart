@@ -54,7 +54,10 @@ class UserProfile {
 
   bool get isParent => userType.toLowerCase() == 'parent';
   bool get isStudent => userType.toLowerCase() == 'student';
+  bool get isStaff => userType.toLowerCase() == 'staff';
+  bool get isSchoolAdmin => userType.toLowerCase() == 'schooladmin';
   bool get isEndUser => isParent || isStudent;
+  bool get isTeacherOrStaff => isStaff || isSchoolAdmin;
 
   factory UserProfile.fromJson(Map<String, dynamic> json) {
     return UserProfile(

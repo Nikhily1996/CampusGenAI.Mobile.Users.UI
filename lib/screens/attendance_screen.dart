@@ -9,17 +9,16 @@ import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../widgets/initials_avatar.dart';
 
-/// Teacher attendance marking screen with class, section, and date filters.
+/// Teacher attendance marking screen backed by GateKeeper APIs with
+/// academic year, class, section, and date filters (Present / Absent only).
 class AttendanceScreen extends StatefulWidget {
   const AttendanceScreen({
     super.key,
     required this.schoolCode,
     required this.repository,
-    this.teacherId,
   });
 
   final String schoolCode;
-  final String? teacherId;
   final AttendanceRepository repository;
 
   @override
@@ -36,7 +35,6 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     _controller = AttendanceController(
       repository: widget.repository,
       schoolCode: widget.schoolCode,
-      teacherId: widget.teacherId,
     )..initialize();
   }
 
@@ -76,8 +74,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     final picked = await showDatePicker(
       context: context,
       initialDate: _controller.selectedDate,
-      firstDate: DateTime(now.year - 1),
-      lastDate: DateTime(now.year + 1),
+      firstDate: DateTime(now.year - 2),
+      lastDate: DateTime(now.year + 2),
     );
     if (picked != null) {
       await _controller.selectDate(picked);
@@ -110,20 +108,18 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
   Future<void> _submitAttendance() async {
     HapticFeedback.lightImpact();
-    final className = _controller.selectedClass;
-    final section = _controller.selectedSection;
-    if (className == null || section == null) return;
+    final classObj = _controller.selectedClassObj;
+    if (classObj == null) return;
 
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog.adaptive(
         title: const Text('Submit attendance?'),
         content: Text(
-          '$className • Section $section\n'
-          '${_formatDateLabel(_controller.selectedDate)}\n\n'
+          '${classObj.className} • Section ${classObj.section}\n'
+          '${_controller.selectedAcademicYear} • ${_formatDateLabel(_controller.selectedDate)}\n\n'
           '${_controller.presentCount} Present  •  '
-          '${_controller.absentCount} Absent  •  '
-          '${_controller.lateCount} Late',
+          '${_controller.absentCount} Absent',
         ),
         actions: [
           TextButton(
@@ -141,7 +137,16 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
     if (confirmed != true) return;
     final result = await _controller.submitAttendance();
-    if (!mounted || result == null) return;
+    if (!mounted) return;
+
+    if (result == null) {
+      final error = _controller.errorMessage ?? 'Unable to submit attendance.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error)),
+      );
+      return;
+    }
+
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Row(
@@ -152,7 +157,12 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
               size: 20,
             ),
             const SizedBox(width: AppSpacing.sm),
-            Expanded(child: Text(result.message)),
+            Expanded(
+              child: Text(
+                'Saved ${result.processedCount} students for '
+                '${classObj.className} - ${classObj.section}.',
+              ),
+            ),
           ],
         ),
       ),
@@ -167,9 +177,10 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         final ctrl = _controller;
         final theme = Theme.of(context);
         final colorScheme = theme.colorScheme;
-        final subtitle = ctrl.selectedClass != null && ctrl.selectedSection != null
-            ? '${ctrl.selectedClass} • Section ${ctrl.selectedSection}'
-            : widget.schoolCode;
+        final classObj = ctrl.selectedClassObj;
+        final subtitle = classObj != null
+            ? '${classObj.className} • Section ${classObj.section}'
+            : '${widget.schoolCode} • ${ctrl.selectedAcademicYear}';
 
         return PopScope(
           canPop: !ctrl.hasUnsavedChanges,
@@ -274,6 +285,19 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
             hasScrollBody: false,
             child: _buildErrorState(ctrl, theme, colorScheme),
           )
+        else if (ctrl.classes.isEmpty)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: _buildEmptyState(
+              theme: theme,
+              colorScheme: colorScheme,
+              icon: Icons.class_outlined,
+              title: 'No classes found',
+              subtitle:
+                  'No classes are available for ${widget.schoolCode} '
+                  'in ${ctrl.selectedAcademicYear}.',
+            ),
+          )
         else if (ctrl.students.isEmpty)
           SliverFillRemaining(
             hasScrollBody: false,
@@ -283,7 +307,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
               icon: Icons.groups_outlined,
               title: 'No students found',
               subtitle:
-                  'Try choosing another class or section to load the roster.',
+                  'Try choosing another academic year, class, or section.',
             ),
           )
         else if (filtered.isEmpty)
@@ -294,7 +318,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
               colorScheme: colorScheme,
               icon: Icons.search_off_rounded,
               title: 'No matching students',
-              subtitle: 'Clear your search or status filter to view all students.',
+              subtitle:
+                  'Clear your search or status filter to view all students.',
               actionLabel: 'Clear Filters',
               onAction: () {
                 _searchController.clear();
@@ -339,6 +364,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     ColorScheme colorScheme,
     bool isDark,
   ) {
+    final classNames = ctrl.availableClassNames;
+
     return Container(
       padding: const EdgeInsets.all(AppSpacing.lg),
       decoration: BoxDecoration(
@@ -356,19 +383,19 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
               Expanded(
                 flex: 6,
                 child: DropdownButtonFormField<String>(
-                  key: const Key('classFilter'),
-                  initialValue: ctrl.selectedClass,
+                  key: const Key('academicYearFilter'),
+                  initialValue: ctrl.selectedAcademicYear,
                   isExpanded: true,
                   decoration: const InputDecoration(
-                    labelText: 'Class',
-                    prefixIcon: Icon(Icons.class_outlined, size: 20),
+                    labelText: 'Academic Year',
+                    prefixIcon: Icon(Icons.date_range_outlined, size: 19),
                     isDense: true,
                   ),
-                  items: ctrl.classes
+                  items: ctrl.academicYearOptions
                       .map(
-                        (c) => DropdownMenuItem<String>(
-                          value: c.className,
-                          child: Text(c.className),
+                        (year) => DropdownMenuItem<String>(
+                          value: year,
+                          child: Text(year),
                         ),
                       )
                       .toList(growable: false),
@@ -377,7 +404,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                       : (value) {
                           if (value != null) {
                             HapticFeedback.selectionClick();
-                            ctrl.selectClass(value);
+                            ctrl.selectAcademicYear(value);
                           }
                         },
                 ),
@@ -409,38 +436,67 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
             ],
           ),
           const SizedBox(height: AppSpacing.md),
-          Row(
-            children: [
-              Text(
-                'Section',
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(width: AppSpacing.md),
-              Expanded(
-                child: Wrap(
-                  spacing: AppSpacing.sm,
-                  runSpacing: AppSpacing.sm,
-                  children: ctrl.availableSections
-                      .map(
-                        (section) => ChoiceChip(
-                          key: Key('sectionChip-$section'),
-                          label: Text('Sec $section'),
-                          selected: ctrl.selectedSection == section,
-                          onSelected: ctrl.isSubmitting
-                              ? null
-                              : (_) {
-                                  HapticFeedback.selectionClick();
-                                  ctrl.selectSection(section);
-                                },
-                        ),
-                      )
-                      .toList(growable: false),
-                ),
-              ),
-            ],
+          DropdownButtonFormField<String>(
+            key: const Key('classFilter'),
+            initialValue: ctrl.selectedClassName,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'Class',
+              prefixIcon: Icon(Icons.class_outlined, size: 20),
+              isDense: true,
+            ),
+            items: classNames
+                .map(
+                  (name) => DropdownMenuItem<String>(
+                    value: name,
+                    child: Text(name),
+                  ),
+                )
+                .toList(growable: false),
+            onChanged: classNames.isEmpty || ctrl.isSubmitting
+                ? null
+                : (value) {
+                    if (value != null) {
+                      HapticFeedback.selectionClick();
+                      ctrl.selectClass(value);
+                    }
+                  },
           ),
+          if (ctrl.availableSections.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.md),
+            Row(
+              children: [
+                Text(
+                  'Section',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.md),
+                Expanded(
+                  child: Wrap(
+                    spacing: AppSpacing.sm,
+                    runSpacing: AppSpacing.sm,
+                    children: ctrl.availableSections
+                        .map(
+                          (section) => ChoiceChip(
+                            key: Key('sectionChip-$section'),
+                            label: Text('Sec $section'),
+                            selected: ctrl.selectedSection == section,
+                            onSelected: ctrl.isSubmitting
+                                ? null
+                                : (_) {
+                                    HapticFeedback.selectionClick();
+                                    ctrl.selectSection(section);
+                                  },
+                          ),
+                        )
+                        .toList(growable: false),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -454,9 +510,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   ) {
     final total = ctrl.totalCount;
     final present = ctrl.presentCount;
-    final late = ctrl.lateCount;
     final absent = ctrl.absentCount;
     final statusColors = context.statusColors;
+    final takenBy = ctrl.attendanceDetails?.takenByName;
 
     return Container(
       padding: const EdgeInsets.all(AppSpacing.lg),
@@ -470,6 +526,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         ),
       ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
@@ -487,11 +544,6 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                 label: 'Absent',
                 value: absent,
                 color: colorScheme.error,
-              ),
-              _StatPill(
-                label: 'Late',
-                value: late,
-                color: statusColors.warning,
               ),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
@@ -528,11 +580,6 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                             flex: present,
                             child: ColoredBox(color: statusColors.success),
                           ),
-                        if (late > 0)
-                          Expanded(
-                            flex: late,
-                            child: ColoredBox(color: statusColors.warning),
-                          ),
                         if (absent > 0)
                           Expanded(
                             flex: absent,
@@ -542,6 +589,25 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                     ),
             ),
           ),
+          if (takenBy != null && takenBy.trim().isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.sm),
+            Row(
+              children: [
+                Icon(
+                  Icons.verified_outlined,
+                  size: 14,
+                  color: colorScheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  'Last marked by $takenBy',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -595,12 +661,6 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                 label: Text('Absent (${ctrl.absentCount})'),
                 selected: ctrl.statusFilter == AttendanceStatus.absent,
                 onSelected: (_) => ctrl.setStatusFilter(AttendanceStatus.absent),
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              FilterChip(
-                label: Text('Late (${ctrl.lateCount})'),
-                selected: ctrl.statusFilter == AttendanceStatus.late,
-                onSelected: (_) => ctrl.setStatusFilter(AttendanceStatus.late),
               ),
             ],
           ),
@@ -671,7 +731,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                       ],
                     ),
                     Text(
-                      '${ctrl.presentCount} P • ${ctrl.absentCount} A • ${ctrl.lateCount} L',
+                      '${ctrl.presentCount} P • ${ctrl.absentCount} A',
                       style: AppTypography.tabular(theme.textTheme.bodySmall),
                     ),
                   ],
@@ -721,7 +781,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
           ),
           const SizedBox(height: AppSpacing.lg),
           FilledButton.tonalIcon(
-            onPressed: ctrl.loadClasses,
+            onPressed: ctrl.selectedClassObj != null
+                ? ctrl.loadStudents
+                : ctrl.loadClasses,
             icon: const Icon(Icons.refresh_rounded),
             label: const Text('Retry'),
           ),
@@ -823,6 +885,9 @@ class _StudentAttendanceRow extends StatelessWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
+    final rollLabel = (student.rollNo != null && student.rollNo!.isNotEmpty)
+        ? 'Roll ${student.rollNo} • '
+        : '';
 
     return Container(
       padding: const EdgeInsets.symmetric(
@@ -841,7 +906,7 @@ class _StudentAttendanceRow extends StatelessWidget {
       child: Row(
         children: [
           InitialsAvatar(
-            name: student.fullName,
+            name: student.studentName,
             radius: 20,
             backgroundColor: status == AttendanceStatus.present
                 ? colorScheme.primaryContainer.withValues(alpha: 0.7)
@@ -856,7 +921,7 @@ class _StudentAttendanceRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  student.fullName,
+                  student.studentName,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.titleSmall?.copyWith(
@@ -865,7 +930,7 @@ class _StudentAttendanceRow extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  'Roll ${student.rollNo} • ${student.admissionNo}',
+                  '$rollLabel${student.admissionNo}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppTypography.tabular(theme.textTheme.bodySmall),
@@ -879,7 +944,7 @@ class _StudentAttendanceRow extends StatelessWidget {
             children: AttendanceStatus.values
                 .map(
                   (option) => Padding(
-                    padding: const EdgeInsets.only(left: 4),
+                    padding: const EdgeInsets.only(left: 6),
                     child: _StatusToggleButton(
                       key: Key('status-${student.studentId}-${option.code}'),
                       status: option,
@@ -937,7 +1002,7 @@ class _StatusToggleButton extends StatelessWidget {
             duration: const Duration(milliseconds: 160),
             curve: Curves.easeOutCubic,
             constraints: const BoxConstraints(
-              minWidth: 42,
+              minWidth: 46,
               minHeight: 44,
             ),
             alignment: Alignment.center,

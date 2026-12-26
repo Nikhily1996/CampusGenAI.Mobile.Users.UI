@@ -36,7 +36,11 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _attendanceRepository =
-        widget.attendanceRepository ?? MockAttendanceRepository();
+        widget.attendanceRepository ??
+        GatekeeperAttendanceRepository(
+          apiClient: widget.controller.apiClient,
+          runAuthenticated: widget.controller.runAuthenticated,
+        );
   }
 
   void _openAttendance() {
@@ -48,7 +52,6 @@ class _HomeScreenState extends State<HomeScreen> {
       MaterialPageRoute<void>(
         builder: (_) => AttendanceScreen(
           schoolCode: user.schoolCode,
-          teacherId: user.staffId ?? user.userId,
           repository: _attendanceRepository,
         ),
       ),
@@ -624,7 +627,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     _FeatureTag(
                       icon: Icons.touch_app_outlined,
-                      label: 'Quick P / A / L',
+                      label: 'Quick P / A',
                       colorScheme: colorScheme,
                       theme: theme,
                     ),

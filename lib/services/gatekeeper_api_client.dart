@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../models/attendance_models.dart';
 import '../models/auth_models.dart';
 import '../models/portal_models.dart';
 
@@ -218,6 +219,59 @@ class GatekeeperApiClient {
     return list
         .map((e) => ExamResult.fromJson(Map<String, dynamic>.from(e)))
         .toList(growable: false);
+  }
+
+  Future<List<SchoolClass>> getSchoolClasses({
+    required String accessToken,
+    required String schoolCode,
+    String? academicYear,
+  }) async {
+    final encodedSchool = Uri.encodeComponent(schoolCode.trim());
+    final query = (academicYear != null && academicYear.trim().isNotEmpty)
+        ? {'academicYear': academicYear.trim()}
+        : null;
+    final response = await _send(
+      () => _http.get(
+        _uri('/api/erp/schools/$encodedSchool/classes', query),
+        headers: _jsonHeaders(accessToken: accessToken),
+      ),
+    );
+    final list = _decodeJsonList(response.body);
+    return list
+        .map((e) => SchoolClass.fromJson(Map<String, dynamic>.from(e)))
+        .toList(growable: false);
+  }
+
+  Future<ClassAttendanceDetails> getClassAttendanceDetails({
+    required String accessToken,
+    required String classId,
+    required DateTime date,
+  }) async {
+    final encodedClassId = Uri.encodeComponent(classId.trim());
+    final response = await _send(
+      () => _http.get(
+        _uri(
+          '/api/attendance/classes/$encodedClassId',
+          {'date': AttendanceSubmission.formatIsoDate(date)},
+        ),
+        headers: _jsonHeaders(accessToken: accessToken),
+      ),
+    );
+    return ClassAttendanceDetails.fromJson(_decodeJsonMap(response.body));
+  }
+
+  Future<AttendanceSubmitResult> markClassAttendance({
+    required String accessToken,
+    required AttendanceSubmission submission,
+  }) async {
+    final response = await _send(
+      () => _http.put(
+        _uri('/api/attendance/classes'),
+        headers: _jsonHeaders(accessToken: accessToken),
+        body: jsonEncode(submission.toJson()),
+      ),
+    );
+    return AttendanceSubmitResult.fromJson(_decodeJsonMap(response.body));
   }
 
   Map<String, String> _jsonHeaders({String? accessToken}) {

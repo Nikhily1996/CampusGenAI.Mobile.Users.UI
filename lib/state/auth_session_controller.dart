@@ -22,6 +22,16 @@ class AuthSessionController extends ChangeNotifier {
   final GatekeeperApiClient _api;
   final SharedPreferences? _prefs;
 
+  GatekeeperApiClient get apiClient => _api;
+
+  /// Executes an authenticated GateKeeper request and refreshes the access
+  /// token once on HTTP 401.
+  Future<T> runAuthenticated<T>(
+    Future<T> Function(String accessToken) action,
+  ) {
+    return _runWithRefresh(action);
+  }
+
   String _lastSchoolCode = '';
   String _lastEmail = '';
 
@@ -98,15 +108,15 @@ class AuthSessionController extends ChangeNotifier {
       _discoveredSchools = matches
           .where(
             (s) =>
-                s.userType.toLowerCase() == 'parent' ||
-                s.userType.toLowerCase() == 'student',
+                s.userType.toLowerCase() == 'staff' ||
+                s.userType.toLowerCase() == 'schooladmin',
           )
           .toList(growable: false);
 
       if (_discoveredSchools.isEmpty) {
         _errorMessage = matches.isEmpty
             ? 'No schools found for "$trimmed". You can still enter your School Code directly.'
-            : 'Found school records, but none are Parent or Student accounts.';
+            : 'Found school records, but none are Teacher/Staff accounts.';
       }
     } on GatekeeperApiException catch (e) {
       _errorMessage = e.message;
@@ -132,8 +142,8 @@ class AuthSessionController extends ChangeNotifier {
         password: password,
       );
 
-      if (!authResponse.user.isEndUser) {
-        // Best-effort revoke so non-end-user tokens are not left active.
+      if (!authResponse.user.isTeacherOrStaff) {
+        // Best-effort revoke so non-staff tokens are not left active.
         try {
           await _api.logout(
             accessToken: authResponse.accessToken,
@@ -142,7 +152,7 @@ class AuthSessionController extends ChangeNotifier {
         } catch (_) {}
 
         _errorMessage =
-            'This End-User app is for Parents and Students only. '
+            'This app is for Teachers and School Staff only. '
             'Account "${authResponse.user.email}" has userType "${authResponse.user.userType}".';
         return false;
       }
@@ -156,8 +166,6 @@ class AuthSessionController extends ChangeNotifier {
       _lastEmail = authResponse.user.email;
       await _prefs?.setString(_prefSchoolCodeKey, _lastSchoolCode);
       await _prefs?.setString(_prefEmailKey, _lastEmail);
-
-      await loadPortalData();
       return true;
     } on GatekeeperApiException catch (e) {
       _errorMessage = e.message;

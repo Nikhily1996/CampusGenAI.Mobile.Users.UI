@@ -3,26 +3,35 @@ import 'package:material_ui/material_ui.dart';
 import '../models/attendance_models.dart';
 import '../services/attendance_repository.dart';
 
-/// Holds class/section filter state, student roster, and attendance marks.
+/// Holds academic year, class, section, and date filters plus daily student
+/// attendance marks backed by GateKeeper APIs.
 class AttendanceController extends ChangeNotifier {
   AttendanceController({
     required this._repository,
     required this.schoolCode,
-    this.teacherId,
     DateTime? initialDate,
-  }) : _selectedDate = _stripTime(initialDate ?? DateTime.now());
+    String? initialAcademicYear,
+    List<String>? academicYearOptions,
+  }) : _selectedDate = _stripTime(initialDate ?? DateTime.now()),
+       _academicYearOptions =
+           academicYearOptions ?? buildAcademicYearOptions(initialDate ?? DateTime.now()),
+       _selectedAcademicYear =
+           initialAcademicYear ?? defaultAcademicYearFor(initialDate ?? DateTime.now());
 
   final AttendanceRepository _repository;
   final String schoolCode;
-  final String? teacherId;
 
-  List<ClassroomOption> _classes = const [];
-  String? _selectedClass;
+  final List<String> _academicYearOptions;
+  String _selectedAcademicYear;
+  List<SchoolClass> _classes = const [];
+  String? _selectedClassName;
   String? _selectedSection;
   DateTime _selectedDate;
 
+  ClassAttendanceDetails? _attendanceDetails;
   List<AttendanceStudent> _students = const [];
   Map<String, AttendanceStatus> _records = {};
+  Map<String, String?> _remarks = {};
 
   String _searchQuery = '';
   AttendanceStatus? _statusFilter;
@@ -35,18 +44,64 @@ class AttendanceController extends ChangeNotifier {
   String? _errorMessage;
   AttendanceSubmitResult? _lastSubmitResult;
 
-  List<ClassroomOption> get classes => _classes;
-  String? get selectedClass => _selectedClass;
+  /// Generates Indian school academic years (April–March) around [now].
+  static String defaultAcademicYearFor(DateTime now) {
+    final startYear = now.month >= 4 ? now.year : now.year - 1;
+    return '$startYear-${startYear + 1}';
+  }
+
+  static List<String> buildAcademicYearOptions(DateTime now) {
+    final currentStart = now.month >= 4 ? now.year : now.year - 1;
+    return [
+      '${currentStart - 1}-$currentStart',
+      '$currentStart-${currentStart + 1}',
+      '${currentStart + 1}-${currentStart + 2}',
+    ];
+  }
+
+  List<String> get academicYearOptions => _academicYearOptions;
+  String get selectedAcademicYear => _selectedAcademicYear;
+  List<SchoolClass> get classes => _classes;
+  String? get selectedClassName => _selectedClassName;
   String? get selectedSection => _selectedSection;
   DateTime get selectedDate => _selectedDate;
+  ClassAttendanceDetails? get attendanceDetails => _attendanceDetails;
 
-  List<String> get availableSections {
-    final current = _selectedClass;
-    if (current == null) return const [];
+  /// Distinct class names returned by `GET /api/erp/schools/{schoolCode}/classes`.
+  List<String> get availableClassNames {
+    final seen = <String>{};
+    final result = <String>[];
     for (final c in _classes) {
-      if (c.className == current) return c.sections;
+      if (seen.add(c.className)) {
+        result.add(c.className);
+      }
     }
-    return const [];
+    return result;
+  }
+
+  /// Distinct sections for the currently selected [selectedClassName].
+  List<String> get availableSections {
+    final className = _selectedClassName;
+    if (className == null) return const [];
+    final seen = <String>{};
+    final result = <String>[];
+    for (final c in _classes) {
+      if (c.className == className && seen.add(c.section)) {
+        result.add(c.section);
+      }
+    }
+    return result;
+  }
+
+  /// Selected [SchoolClass] resolving the `classId` for attendance APIs.
+  SchoolClass? get selectedClassObj {
+    final className = _selectedClassName;
+    final section = _selectedSection;
+    if (className == null || section == null) return null;
+    for (final c in _classes) {
+      if (c.className == className && c.section == section) return c;
+    }
+    return null;
   }
 
   List<AttendanceStudent> get students => _students;
@@ -69,16 +124,12 @@ class AttendanceController extends ChangeNotifier {
   int get absentCount =>
       _records.values.where((s) => s == AttendanceStatus.absent).length;
 
-  int get lateCount =>
-      _records.values.where((s) => s == AttendanceStatus.late).length;
-
   double get attendancePercent {
     if (totalCount == 0) return 0;
-    return ((presentCount + lateCount) / totalCount) * 100;
+    return (presentCount / totalCount) * 100;
   }
 
-  bool get allMarkedPresent =>
-      totalCount > 0 && presentCount == totalCount;
+  bool get allMarkedPresent => totalCount > 0 && presentCount == totalCount;
 
   AttendanceStatus statusFor(String studentId) {
     return _records[studentId] ?? AttendanceStatus.present;
@@ -87,12 +138,13 @@ class AttendanceController extends ChangeNotifier {
   List<AttendanceStudent> get filteredStudents {
     final query = _searchQuery.trim().toLowerCase();
     return _students.where((student) {
-      if (_statusFilter != null && statusFor(student.studentId) != _statusFilter) {
+      if (_statusFilter != null &&
+          statusFor(student.studentId) != _statusFilter) {
         return false;
       }
       if (query.isEmpty) return true;
-      return student.fullName.toLowerCase().contains(query) ||
-          student.rollNo.toLowerCase().contains(query) ||
+      return student.studentName.toLowerCase().contains(query) ||
+          (student.rollNo ?? '').toLowerCase().contains(query) ||
           student.admissionNo.toLowerCase().contains(query);
     }).toList(growable: false);
   }
@@ -105,19 +157,36 @@ class AttendanceController extends ChangeNotifier {
     await loadClasses();
   }
 
+  Future<void> selectAcademicYear(String academicYear) async {
+    if (_selectedAcademicYear == academicYear) return;
+    _selectedAcademicYear = academicYear;
+    _selectedClassName = null;
+    _selectedSection = null;
+    _statusFilter = null;
+    _lastSubmitResult = null;
+    notifyListeners();
+    await loadClasses();
+  }
+
   Future<void> loadClasses() async {
     _isLoadingClasses = true;
     _errorMessage = null;
     notifyListeners();
 
     try {
-      final loaded = await _repository.getAssignedClasses(
+      final loaded = await _repository.getClasses(
         schoolCode: schoolCode,
-        teacherId: teacherId,
+        academicYear: _selectedAcademicYear,
       );
       _classes = loaded;
+      _attendanceDetails = null;
+
       if (loaded.isNotEmpty) {
-        _selectedClass ??= loaded.first.className;
+        final classNames = availableClassNames;
+        if (_selectedClassName == null ||
+            !classNames.contains(_selectedClassName)) {
+          _selectedClassName = classNames.first;
+        }
         final sections = availableSections;
         if (sections.isNotEmpty &&
             (_selectedSection == null || !sections.contains(_selectedSection))) {
@@ -125,11 +194,20 @@ class AttendanceController extends ChangeNotifier {
         }
         await loadStudents();
       } else {
+        _selectedClassName = null;
+        _selectedSection = null;
         _students = const [];
         _records = {};
+        _remarks = {};
+        _hasSavedForCurrentFilter = false;
+        _hasUnsavedChanges = false;
       }
     } catch (e) {
-      _errorMessage = 'Unable to load classes: $e';
+      _errorMessage = e.toString();
+      _classes = const [];
+      _students = const [];
+      _records = {};
+      _remarks = {};
     } finally {
       _isLoadingClasses = false;
       notifyListeners();
@@ -137,8 +215,8 @@ class AttendanceController extends ChangeNotifier {
   }
 
   Future<void> selectClass(String className) async {
-    if (_selectedClass == className) return;
-    _selectedClass = className;
+    if (_selectedClassName == className) return;
+    _selectedClassName = className;
     final sections = availableSections;
     _selectedSection = sections.isNotEmpty ? sections.first : null;
     _statusFilter = null;
@@ -166,11 +244,12 @@ class AttendanceController extends ChangeNotifier {
   }
 
   Future<void> loadStudents() async {
-    final className = _selectedClass;
-    final section = _selectedSection;
-    if (className == null || section == null) {
+    final classObj = selectedClassObj;
+    if (classObj == null) {
+      _attendanceDetails = null;
       _students = const [];
       _records = {};
+      _remarks = {};
       notifyListeners();
       return;
     }
@@ -180,31 +259,28 @@ class AttendanceController extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final roster = await _repository.getStudents(
-        schoolCode: schoolCode,
-        className: className,
-        section: section,
+      final details = await _repository.getClassAttendance(
+        classId: classObj.classId,
         date: _selectedDate,
       );
-      final existing = await _repository.getExistingMarks(
-        schoolCode: schoolCode,
-        className: className,
-        section: section,
-        date: _selectedDate,
-      );
-
-      _students = roster;
+      _attendanceDetails = details;
+      _students = details.students;
       _records = {
-        for (final student in roster)
-          student.studentId:
-              existing[student.studentId] ?? AttendanceStatus.present,
+        for (final student in details.students)
+          student.studentId: student.parsedStatus ?? AttendanceStatus.present,
       };
-      _hasSavedForCurrentFilter = existing.isNotEmpty;
+      _remarks = {
+        for (final student in details.students)
+          student.studentId: student.remarks,
+      };
+      _hasSavedForCurrentFilter = details.summary.markedCount > 0;
       _hasUnsavedChanges = false;
     } catch (e) {
-      _errorMessage = 'Unable to load students: $e';
+      _errorMessage = e.toString();
+      _attendanceDetails = null;
       _students = const [];
       _records = {};
+      _remarks = {};
     } finally {
       _isLoadingStudents = false;
       notifyListeners();
@@ -251,33 +327,34 @@ class AttendanceController extends ChangeNotifier {
   }
 
   Future<AttendanceSubmitResult?> submitAttendance() async {
-    final className = _selectedClass;
-    final section = _selectedSection;
-    if (className == null || section == null || _students.isEmpty) {
-      return null;
-    }
+    final classObj = selectedClassObj;
+    if (classObj == null || _students.isEmpty) return null;
 
     _isSubmitting = true;
     _errorMessage = null;
     notifyListeners();
 
     try {
-      final result = await _repository.submitAttendance(
-        AttendanceSubmission(
-          schoolCode: schoolCode,
-          className: className,
-          section: section,
-          date: _selectedDate,
-          teacherId: teacherId,
-          records: Map<String, AttendanceStatus>.unmodifiable(_records),
-        ),
+      final submission = AttendanceSubmission(
+        classId: classObj.classId,
+        attendanceDate: _selectedDate,
+        students: _students
+            .map(
+              (student) => StudentAttendanceSubmissionEntry(
+                studentId: student.studentId,
+                status: statusFor(student.studentId),
+                remarks: _remarks[student.studentId],
+              ),
+            )
+            .toList(growable: false),
       );
+      final result = await _repository.submitAttendance(submission);
       _lastSubmitResult = result;
       _hasUnsavedChanges = false;
       _hasSavedForCurrentFilter = true;
       return result;
     } catch (e) {
-      _errorMessage = 'Failed to submit attendance: $e';
+      _errorMessage = e.toString();
       return null;
     } finally {
       _isSubmitting = false;
