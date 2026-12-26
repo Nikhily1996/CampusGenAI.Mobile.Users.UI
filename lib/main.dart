@@ -1,7 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'screens/authenticated_home_screen.dart';
+import 'config/app_config.dart';
+import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 import 'services/gatekeeper_api_client.dart';
 import 'state/auth_session_controller.dart';
@@ -11,7 +12,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final prefs = await SharedPreferences.getInstance();
   final apiClient = GatekeeperApiClient(
-    baseUrl: AuthSessionController.defaultEmulatorBaseUrl,
+    baseUrl: AppConfig.apiBaseUrl,
   );
   final controller = AuthSessionController(
     apiClient: apiClient,
@@ -38,7 +39,7 @@ class CampusGenAiUsersApp extends StatelessWidget {
         listenable: controller,
         builder: (context, _) {
           if (controller.isAuthenticated) {
-            return AuthenticatedHomeScreen(controller: controller);
+            return HomeScreen(controller: controller);
           }
           return LoginScreen(controller: controller);
         },

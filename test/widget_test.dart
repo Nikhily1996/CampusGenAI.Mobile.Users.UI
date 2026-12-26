@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:campus_genai_users/config/app_config.dart';
 import 'package:campus_genai_users/main.dart';
 import 'package:campus_genai_users/services/gatekeeper_api_client.dart';
 import 'package:campus_genai_users/state/auth_session_controller.dart';
@@ -16,56 +17,58 @@ Future<void> _tapByKey(WidgetTester tester, String key) async {
   await tester.pumpAndSettle();
 }
 
-void main() {
-  group('CampusGenAI End-User Auth App', () {
-    testWidgets(
-      'Parent login authenticates and displays 200 OK response',
-      (WidgetTester tester) async {
-        final mockClient = MockClient((request) async {
-          if (request.url.path == '/api/auth/login') {
-            return http.Response(
-              jsonEncode(_authPayload(userType: 'Parent', parentId: 'p-1')),
-              200,
-            );
-          }
-          if (request.url.path == '/api/auth/me') {
-            return http.Response(
-              jsonEncode(_userPayload(userType: 'Parent', parentId: 'p-1')),
-              200,
-            );
-          }
-          if (request.url.path == '/api/portal/parent/children') {
-            return http.Response(
-              jsonEncode([
-                {
-                  'studentId': 's-1',
-                  'admissionNo': 'ADM-101',
-                  'fullName': 'Aarav Sharma',
-                  'className': 'Grade 10',
-                  'section': 'A',
-                  'rollNo': '12',
-                  'relationship': 'Father',
-                },
-              ]),
-              200,
-            );
-          }
-          if (request.url.path == '/api/portal/parent/children/s-1/timetable') {
-            return http.Response(jsonEncode([]), 200);
-          }
-          if (request.url.path == '/api/portal/parent/children/s-1/results') {
-            return http.Response(jsonEncode([]), 200);
-          }
-          if (request.url.path == '/api/auth/logout') {
-            return http.Response('', 204);
-          }
-          return http.Response('Not found', 404);
-        });
+MockClient _createParentMockClient() {
+  return MockClient((request) async {
+    if (request.url.path == '/api/auth/login') {
+      return http.Response(
+        jsonEncode(_authPayload(userType: 'Parent', parentId: 'p-1')),
+        200,
+      );
+    }
+    if (request.url.path == '/api/auth/me') {
+      return http.Response(
+        jsonEncode(_userPayload(userType: 'Parent', parentId: 'p-1')),
+        200,
+      );
+    }
+    if (request.url.path == '/api/portal/parent/children') {
+      return http.Response(
+        jsonEncode([
+          {
+            'studentId': 's-1',
+            'admissionNo': 'ADM-101',
+            'fullName': 'Aarav Sharma',
+            'className': 'Grade 10',
+            'section': 'A',
+            'rollNo': '12',
+            'relationship': 'Father',
+          },
+        ]),
+        200,
+      );
+    }
+    if (request.url.path == '/api/portal/parent/children/s-1/timetable') {
+      return http.Response(jsonEncode([]), 200);
+    }
+    if (request.url.path == '/api/portal/parent/children/s-1/results') {
+      return http.Response(jsonEncode([]), 200);
+    }
+    if (request.url.path == '/api/auth/logout') {
+      return http.Response('', 204);
+    }
+    return http.Response('Not found', 404);
+  });
+}
 
+void main() {
+  group('CampusGenAI App', () {
+    testWidgets(
+      'Login navigates to Home with header, side nav drawer, and Attendance card',
+      (WidgetTester tester) async {
         final controller = AuthSessionController(
           apiClient: GatekeeperApiClient(
-            baseUrl: 'http://10.0.2.2:5293',
-            httpClient: mockClient,
+            baseUrl: AppConfig.defaultLocalBaseUrl,
+            httpClient: _createParentMockClient(),
           ),
         );
 
@@ -86,13 +89,16 @@ void main() {
 
         await _tapByKey(tester, 'signInButton');
 
-        expect(find.byKey(const Key('authOkCard')), findsOneWidget);
-        expect(find.text('Response: OK (200)'), findsOneWidget);
-        expect(
-          find.text('User authenticated via GET /api/auth/me'),
-          findsOneWidget,
-        );
-        expect(find.text('Test Parent (Parent)'), findsOneWidget);
+        // Home screen header, greeting, and Attendance-only feature card.
+        expect(find.byKey(const Key('drawerButton')), findsOneWidget);
+        expect(find.text('Hello, Test'), findsOneWidget);
+        expect(find.byKey(const Key('attendanceFeatureCard')), findsOneWidget);
+        expect(find.text('More features coming soon'), findsOneWidget);
+
+        // Open side navigation drawer and sign out.
+        await _tapByKey(tester, 'drawerButton');
+        expect(find.text('Home'), findsOneWidget);
+        expect(find.text('Test Parent'), findsOneWidget);
 
         await _tapByKey(tester, 'signOutButton');
         expect(find.byKey(const Key('signInButton')), findsOneWidget);
@@ -100,7 +106,62 @@ void main() {
     );
 
     testWidgets(
-      'Student login authenticates and displays 200 OK response',
+      'Attendance flow filters by section, toggles marks, and submits',
+      (WidgetTester tester) async {
+        final controller = AuthSessionController(
+          apiClient: GatekeeperApiClient(
+            baseUrl: AppConfig.defaultLocalBaseUrl,
+            httpClient: _createParentMockClient(),
+          ),
+        );
+
+        await tester.pumpWidget(CampusGenAiUsersApp(controller: controller));
+
+        await tester.enterText(
+          find.byKey(const Key('emailField')),
+          'parent@greenvalley.edu',
+        );
+        await tester.enterText(
+          find.byKey(const Key('schoolCodeField')),
+          'GREENVALLEY',
+        );
+        await tester.enterText(
+          find.byKey(const Key('passwordField')),
+          'SecretPass123!',
+        );
+        await _tapByKey(tester, 'signInButton');
+
+        // Open Attendance from Home feature card.
+        await _tapByKey(tester, 'attendanceFeatureCard');
+        expect(find.text('Grade 6 • Section A'), findsOneWidget);
+        expect(find.byKey(const Key('classFilter')), findsOneWidget);
+        expect(find.byKey(const Key('sectionChip-B')), findsOneWidget);
+
+        // Switch section filter to B.
+        await _tapByKey(tester, 'sectionChip-B');
+        expect(find.text('Grade 6 • Section B'), findsOneWidget);
+
+        // Mark first student Absent and second student Late.
+        await _tapByKey(tester, 'status-stu-6-B-01-A');
+        await _tapByKey(tester, 'status-stu-6-B-02-L');
+        expect(find.textContaining('1 A • 1 L'), findsOneWidget);
+
+        // Scroll back to top filter chips and verify live counts.
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, 500));
+        await tester.pumpAndSettle();
+        expect(find.text('Absent (1)'), findsOneWidget);
+        expect(find.text('Late (1)'), findsOneWidget);
+
+        // Submit attendance and confirm dialog.
+        await _tapByKey(tester, 'submitAttendanceButton');
+        await _tapByKey(tester, 'confirmSubmitButton');
+
+        expect(find.text('Saved'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Student login authenticates and lands on Home screen',
       (WidgetTester tester) async {
         final mockClient = MockClient((request) async {
           if (request.url.path == '/api/auth/login') {
@@ -126,7 +187,7 @@ void main() {
 
         final controller = AuthSessionController(
           apiClient: GatekeeperApiClient(
-            baseUrl: 'http://10.0.2.2:5293',
+            baseUrl: AppConfig.defaultLocalBaseUrl,
             httpClient: mockClient,
           ),
         );
@@ -147,8 +208,8 @@ void main() {
 
         await _tapByKey(tester, 'signInButton');
 
-        expect(find.text('Response: OK (200)'), findsOneWidget);
-        expect(find.text('Test Student (Student)'), findsOneWidget);
+        expect(find.byKey(const Key('attendanceFeatureCard')), findsOneWidget);
+        expect(find.text('Hello, Test'), findsOneWidget);
       },
     );
 
@@ -172,7 +233,7 @@ void main() {
 
         final controller = AuthSessionController(
           apiClient: GatekeeperApiClient(
-            baseUrl: 'http://10.0.2.2:5293',
+            baseUrl: AppConfig.defaultLocalBaseUrl,
             httpClient: mockClient,
           ),
         );
@@ -194,7 +255,7 @@ void main() {
         await _tapByKey(tester, 'signInButton');
 
         expect(logoutCalled, isTrue);
-        expect(find.byKey(const Key('authOkCard')), findsNothing);
+        expect(find.byKey(const Key('attendanceFeatureCard')), findsNothing);
         expect(
           find.textContaining('for Parents and Students only'),
           findsOneWidget,
@@ -224,7 +285,7 @@ void main() {
 
         final controller = AuthSessionController(
           apiClient: GatekeeperApiClient(
-            baseUrl: 'http://10.0.2.2:5293',
+            baseUrl: AppConfig.defaultLocalBaseUrl,
             httpClient: mockClient,
           ),
         );

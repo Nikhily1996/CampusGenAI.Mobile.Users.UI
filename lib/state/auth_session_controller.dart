@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../config/app_config.dart';
 import '../models/auth_models.dart';
 import '../models/portal_models.dart';
 import '../services/gatekeeper_api_client.dart';
@@ -13,7 +14,7 @@ class AuthSessionController extends ChangeNotifier {
   }) : _api = apiClient,
        _prefs = preferences;
 
-  static const String defaultEmulatorBaseUrl = 'http://10.0.2.2:5293';
+  static const String defaultLocalBaseUrl = AppConfig.defaultLocalBaseUrl;
   static const String _prefBaseUrlKey = 'gatekeeper_base_url';
   static const String _prefSchoolCodeKey = 'last_school_code';
   static const String _prefEmailKey = 'last_email';
@@ -61,10 +62,6 @@ class AuthSessionController extends ChangeNotifier {
   List<ExamResult> get results => _results;
 
   void loadPreferences() {
-    final savedUrl = _prefs?.getString(_prefBaseUrlKey);
-    if (savedUrl != null && savedUrl.trim().isNotEmpty) {
-      _api.updateBaseUrl(savedUrl);
-    }
     _lastSchoolCode = _prefs?.getString(_prefSchoolCodeKey) ?? '';
     _lastEmail = _prefs?.getString(_prefEmailKey) ?? '';
   }

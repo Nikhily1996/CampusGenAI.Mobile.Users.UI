@@ -6,7 +6,7 @@ Shared context for developers and AI coding agents working on `CampusGenAI.Mobil
 - **Product:** A modern **Flutter** mobile app for **teachers at schools in India**.
 - **Primary Purpose:** Allow teachers to securely log in and perform daily classroom and academic activities such as **marking attendance**, **posting exam results**, viewing schedules/classes, and related teacher workflows.
 - **Target Platforms:** **Android** and **iOS** (primary). Avoid unnecessary platform-specific `dart:io` imports inside `lib/` so Flutter Web preview keeps working where practical.
-- **Backend:** Connects to the **CampusGenAI GateKeeper API** (default dev URL `http://10.0.2.2:5293` on Android emulator; configurable from the login screen and persisted via `SharedPreferences`).
+- **Backend:** Connects to the **CampusGenAI GateKeeper API** via `lib/config/app_config.dart` (`http://localhost:5293` in local/debug builds, prod URL in release builds, overridable with `--dart-define=API_BASE_URL=...`).
 
 ## Source of Truth Docs
 Keep this file concise and read the focused docs before making feature or UI changes:
